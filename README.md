@@ -32,10 +32,11 @@ To run the extension locally:
 ## Use
 
 - Click the toolbar icon or press **Alt+Shift+S** on any page (shortcuts can be customized in `about:addons` → gear icon → **Manage Extension Shortcuts**).
-- The page fades out and the cursors orbit the site's favicon, then fan out and start building.
+- The bottom dock appears with a **Start** button; the page stays untouched until you click it.
+- Once started, the page fades out and the cursors orbit the site's favicon, then fan out and start building.
 - **Scroll** and the swarm chases you, with more agents joining the faster you go.
 - **Tour** auto-scrolls at the pace the swarm can keep up with. Good for screen recordings.
-- **1× / 2× / 3×** changes build speed.
+- The **speed slider** sets build speed from **0.25× to 3×** (0.25× / 0.5× / 1× / 2× / 3×).
 - **Sound** is on by default (speaker icon in the toolbar, or press **M**). If the page hasn't been clicked yet, the browser keeps audio locked and the button says **Tap for sound**; one click anywhere starts it.
 - When it's done, the cursors flock to your mouse. **Go live** fades back to the real, clickable page; **Replay** builds it again.
 - **Esc**, **X**, or clicking the icon again exits at any time.

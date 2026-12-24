@@ -1605,6 +1605,11 @@
 .hud button.snd{display:flex;align-items:center;gap:6px;padding:6px 8px}
 .hud button.snd.off{color:#8a8a8a}
 .hud button.snd.tap{background:#0D99FF;animation:hudpulse 1.6s ease-in-out infinite}
+.hud .speed{display:flex;align-items:center;gap:7px;padding:0 4px 0 2px}
+.hud .speed span{min-width:34px;text-align:right;color:#fff;font-variant-numeric:tabular-nums}
+.hud .speed input{width:68px;height:18px;margin:0;accent-color:#0D99FF;cursor:pointer}
+.hud .speed[hidden]{display:none}
+:host(.waiting) .bg,:host(.waiting) .layer,:host(.waiting) .port,:host(.waiting) .intro,:host(.waiting) .ov,:host(.waiting) .badges,:host(.waiting) .cursors,:host(.waiting) .rulers{display:none!important}
 @keyframes hudpulse{50%{box-shadow:0 0 0 4px rgba(13,153,255,.28)}}
 `;
 
@@ -1705,8 +1710,9 @@
   <div class="dots"></div>
   <div class="txt"><span class="status">Scanning page…</span></div>
   <div class="bar"><i></i></div>
-  <button data-a="tour" title="Auto-scroll while the swarm builds">Tour</button>
-  <button data-a="speed" title="Build speed">1×</button>
+  <button data-a="start" class="pri" title="Start rebuilding this page">Start</button>
+  <button data-a="tour" hidden title="Auto-scroll while the swarm builds">Tour</button>
+  <label class="speed" data-a="speed" title="Build speed"><input type="range" min="0" max="4" step="1" value="2" aria-label="Build speed"><span>1×</span></label>
   <button data-a="sound" class="snd" title="Sound (M)"></button>
   <button data-a="live" class="pri" hidden title="Fade back to the real page">Go live</button>
   <button data-a="replay" hidden title="Wipe and rebuild again">Replay</button>
@@ -2176,6 +2182,7 @@
       this.cursors = [];
       this.started = false;
       this.ready = false;
+      this.awaitingStart = false;
       this.frontier = 0;
       this.vel = 0;
       this.tempo = 1;
@@ -2263,7 +2270,7 @@
     }
 
     start() {
-      if (this.started || !this.ready) return;
+      if (this.started || !this.ready || this.awaitingStart) return;
       this.started = true;
       this.startTime = this.time;
       for (const c of this.cursors) {
@@ -2413,7 +2420,7 @@
       }
       if (!this.started) {
         const center = this.fromViewport(vp.ox + vp.vw / 2, vp.oy + vp.vh / 2);
-        if (this.follow(dt, this.cursors, center, 0.7) && this.ready) this.start();
+        if (this.follow(dt, this.cursors, center, 0.7) && this.ready && !this.awaitingStart) this.start();
         return;
       }
       if (this.cursors.some((c) => c.follow))
@@ -3546,14 +3553,15 @@
   // -------------------------------------------------------------------- app
 
   class App {
-    constructor() {
+    constructor(autoStart = false) {
       this.dead = false;
+      this.autoStart = autoStart;
       this.t0 = performance.now();
       this.tour = false;
       this.tourV = 0;
       this.tourAcc = 0;
-      this.speeds = [1, 2, 3];
-      this.speedIx = 0;
+      this.speeds = [0.25, 0.5, 1, 2, 3];
+      this.speedIx = this.speeds.indexOf(1);
       this.complete = false;
       this.timing = {};
     }
@@ -3577,26 +3585,45 @@
 
     async run() {
       this.env = detectEnv();
-      const shotP = this.loadShot();
       this.view = new View(this.env);
       this.engine = new Engine(this.view);
+      this.engine.awaitingStart = !this.autoStart;
       this.sfx = new Sound();
       this.sfx.init();
       this.engine.sfx = this.sfx;
       this.engine.onStart = () => this.view.intro.classList.add("gone");
       this.engine.onComplete = () => this.onComplete();
       this.bind();
+      this.setSpeed(this.speedIx);
       this.last = performance.now();
       this.raf = requestAnimationFrame((t) => this.frame(t));
       await nextFrame();
       this.renderSoundBtn();
-      this.sfx.intro();
-      this.view.bg.classList.add("on");
-      this.view.intro.classList.add("on");
+      this.view.host.classList.add("waiting");
+      this.view.host.style.setProperty("pointer-events", "none", "important");
       this.view.hud.classList.add("on");
-      const mark = (k) => (this.timing[k] = Math.round(performance.now() - this.t0));
-      await sleep(520);
+      this.view.status.textContent = "Ready to rebuild";
       await unhidePage();
+      if (this.dead) return;
+      if (this.autoStart) this.startBuild().catch((err) => console.error("[swarm-rebuild]", err));
+    }
+
+    async startBuild() {
+      if (this.dead || this.started || this.engine.started) return;
+      this.started = true;
+      const v = this.view;
+      const mark = (k) => (this.timing[k] = Math.round(performance.now() - this.t0));
+      const shotP = this.loadShot();
+      v.host.classList.remove("waiting");
+      v.host.style.setProperty("pointer-events", "auto", "important");
+      v.root.querySelector('[data-a="start"]').hidden = true;
+      v.root.querySelector('[data-a="tour"]').hidden = false;
+      void v.bg.offsetWidth;
+      this.sfx.intro();
+      v.bg.classList.add("on");
+      v.intro.classList.add("on");
+      v.status.textContent = "Scanning page…";
+      await sleep(520);
       mark("blank");
       if (this.dead) return;
       await this.scan();
@@ -3606,7 +3633,7 @@
         await Promise.race([document.fonts.ready, sleep(1200)]);
       } catch (_) {}
       mark("fonts");
-      this.view.measure();
+      v.measure();
       const shot = await shotP;
       if (shot) {
         const g = this.env.geom();
@@ -3627,14 +3654,23 @@
       }
       mark("capture");
       if (this.dead) return;
-      this.view.mount(model);
+      v.mount(model);
       this.engine.setModel(model);
       this.model = model;
       mark("mount");
-      const wait = 1500 - (performance.now() - this.t0);
-      if (wait > 0) await sleep(wait);
-      if (this.dead) return;
+      this.engine.awaitingStart = false;
       this.engine.start();
+    }
+
+    setSpeed(ix) {
+      ix = clamp(ix | 0, 0, this.speeds.length - 1);
+      this.speedIx = ix;
+      this.engine.speed = this.speeds[ix];
+      const v = this.view;
+      const lab = v.root.querySelector('[data-a="speed"] span');
+      if (lab) lab.textContent = this.speeds[ix] + "×";
+      const inp = v.root.querySelector('[data-a="speed"] input');
+      if (inp && Number(inp.value) !== ix) inp.value = ix;
     }
 
     async scan() {
@@ -3667,7 +3703,7 @@
       }, { passive: true });
       on(window, "resize", () => this.view.measure());
       on(window, "wheel", () => {
-        if (this.engine.ready) this.engine.start();
+        if (this.engine.ready && !this.engine.awaitingStart) this.engine.start();
       }, { passive: true });
       on(window, "pointermove", (e) => {
         this.engine.mouse = { x: e.clientX, y: e.clientY };
@@ -3697,7 +3733,8 @@
         const b = e.target.closest("button");
         if (!b) return;
         const a = b.dataset.a;
-        if (a === "close") stop(false);
+        if (a === "start") this.startBuild().catch((err) => console.error("[swarm-rebuild]", err));
+        else if (a === "close") stop(false);
         else if (a === "live") stop(true);
         else if (a === "replay") restart();
         else if (a === "tour") {
@@ -3709,11 +3746,11 @@
           if (this.sfx.on && this.sfx.blocked) this.sfx.resume();
           else this.sfx.setOn(!this.sfx.on);
           setTimeout(() => this.renderSoundBtn(), 60);
-        } else if (a === "speed") {
-          this.speedIx = (this.speedIx + 1) % this.speeds.length;
-          this.engine.speed = this.speeds[this.speedIx];
-          b.textContent = this.speeds[this.speedIx] + "×";
         }
+      });
+      on(this.view.hud, "input", (e) => {
+        const inp = e.target.closest('input[data-speed],input[type="range"]');
+        if (inp) this.setSpeed(Number(inp.value));
       });
     }
 
@@ -3830,6 +3867,7 @@
       }
       const finish = () => {
         this.dead = true;
+        clearTimeout(this.startTimer);
         cancelAnimationFrame(this.raf);
         for (const u of this.unbinds || []) u();
         this.view.host.remove();
@@ -3877,9 +3915,9 @@
   let app = null;
   let lastShot = null;
 
-  function start() {
+  function start(autoStart = false) {
     if (app) return;
-    app = new App();
+    app = new App(autoStart);
     app.run().catch((err) => console.error("[swarm-rebuild]", err));
   }
 
@@ -3902,7 +3940,7 @@
       // rebuild from where the first run started so screenshot crops line up again
       if (lastShot) a.env.scrollTo(lastShot.at.sy, lastShot.at.sx);
     }
-    start();
+    start(true);
   }
 
   window[KEY] = {
